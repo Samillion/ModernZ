@@ -3429,7 +3429,7 @@ local function osc_init()
 
     --speed
     ne = new_element("speed", "button")
-    ne.content = function() return string.format(state.speed % 1 == 0 and "%.1f×" or "%g×", state.speed) end
+    ne.content = function() return string.format("%.2f×", state.speed) end
     ne.tooltipF = locale.speed_control
     bind_buttons("speed")
 
