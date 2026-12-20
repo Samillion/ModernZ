@@ -1,6 +1,6 @@
 --[[
 
-    Open files, add subtitles, or add audio tracks directly from mpv 
+    Open files or folders, add subtitles, or add audio tracks directly from mpv
     via the Windows file dialog
 
     More info: https://github.com/Samillion/ModernZ/tree/main/extras/open-file
@@ -50,6 +50,42 @@ local function open()
     end
 end
 
+local function open_folder()
+    local stdout = invoke_dialog([[
+        $ErrorActionPreference = "Stop"
+        Add-Type -AssemblyName PresentationFramework
+        $ofd = New-Object Microsoft.Win32.OpenFileDialog
+
+        # .NET Framework does not expose folder selection on OpenFileDialog.
+        $flags = [Reflection.BindingFlags]"Instance,NonPublic"
+        $create = $ofd.GetType().GetMethod("CreateVistaDialog", $flags)
+        $dialog = $create.Invoke($ofd, $null)
+        $type = $create.ReturnType
+        $options = $type.GetMethod("GetOptions").Invoke($dialog, $null)
+        $options = $options -bor 0x20 -bor 0x40 # FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
+        $type.GetMethod("SetOptions").Invoke($dialog, @($options))
+
+        # Match OpenFileDialog's hidden owner to avoid a separate taskbar button.
+        $owner = New-Object System.Windows.Window
+        try {
+            $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($owner).EnsureHandle()
+            $result = $type.GetMethod("Show").Invoke($dialog, @($hwnd))
+        } finally {
+            $owner.Close()
+        }
+
+        if ($result.Succeeded) {
+            $folder = $ofd.GetType().GetMethod("ProcessVistaFiles", $flags).Invoke($ofd, @($dialog))
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($folder[0])
+            [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
+        }
+    ]])
+
+    if not stdout then return end
+
+    mp.commandv("loadfile", stdout, "replace")
+end
+
 local function add_subtitle()
     local stdout = invoke_dialog([[
         Add-Type -AssemblyName PresentationFramework
@@ -91,5 +127,6 @@ local function add_audio()
 end
 
 mp.add_key_binding(nil, "open", open)
+mp.add_key_binding(nil, "open_folder", open_folder)
 mp.add_key_binding(nil, "add_subtitle", add_subtitle)
 mp.add_key_binding(nil, "add_audio", add_audio)
