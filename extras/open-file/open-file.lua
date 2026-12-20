@@ -65,7 +65,16 @@ local function open_folder()
         $options = $options -bor 0x20 -bor 0x40 # FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
         $type.GetMethod("SetOptions").Invoke($dialog, @($options))
 
-        if ($type.GetMethod("Show").Invoke($dialog, @([IntPtr]::Zero)).Succeeded) {
+        # Match OpenFileDialog's hidden owner to avoid a separate taskbar button.
+        $owner = New-Object System.Windows.Window
+        try {
+            $hwnd = [System.Windows.Interop.WindowInteropHelper]::new($owner).EnsureHandle()
+            $result = $type.GetMethod("Show").Invoke($dialog, @($hwnd))
+        } finally {
+            $owner.Close()
+        }
+
+        if ($result.Succeeded) {
             $folder = $ofd.GetType().GetMethod("ProcessVistaFiles", $flags).Invoke($ofd, @($dialog))
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($folder[0])
             [Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)
