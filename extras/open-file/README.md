@@ -3,7 +3,7 @@
 
 ## Usage
 
-This script enables you to open files, add subtitles, or add audio tracks directly from mpv via the Windows file dialog.
+This script enables you to open files or folders, add subtitles, or add audio tracks directly from mpv via the Windows file dialog.
 
 **Add in `input.conf`:**
 
@@ -11,6 +11,7 @@ The keybinds are only a suggestion; feel free to customize them to your preferen
 
 ```
 Ctrl+o          script-binding open_file/open
+Ctrl+Shift+o    script-binding open_file/open_folder
 Ctrl+Shift+s    script-binding open_file/add_subtitle
 Ctrl+Shift+a    script-binding open_file/add_audio
 ```
@@ -20,6 +21,7 @@ Ctrl+Shift+a    script-binding open_file/add_audio
 ```
 &Open
 	&Open File			script-binding open_file/open
+	Open &Folder		script-binding open_file/open_folder
 	&Add Subtitle		script-binding open_file/add_subtitle
 	A&dd Audio Track	script-binding open_file/add_audio
 ```
