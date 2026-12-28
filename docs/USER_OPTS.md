@@ -69,6 +69,8 @@ Create `modernz.conf` in your mpv script-opts directory:
 | cache_info_font_size    | 12               | font size of the cache information                                               |
 | tooltip_font_size       | 14               | tooltips font size                                                               |
 | speed_font_size         | 16               | speed button font size                                                           |
+| media_badges            | yes              | show media badges (decode mode, HDR, codecs, audio channels)                     |
+| media_badges_font_size  | 12               | font size of the media badges                                                    |
 
 ### Title bar settings
 
@@ -162,6 +164,8 @@ watch-later-options-remove=osd-margin-y
 | nibble_color                      | `#FF8232` | color of chapter nibbles on the seekbar                                                           |
 | nibble_current_color              | `#FFFFFF` | color of the current chapter nibble on the seekbar                                                |
 | ab_loop_color                     | `#2596be` | color of the A/B loop range on the seekbar                                                        |
+| media_badges_color                | `#AAAAAA` | color of the media badge text                                                                     |
+| media_badges_bg_color             | `#272727` | color of the media badge background                                                               |
 | osc_fade_strength                 | 100       | strength of the OSC background fade (0 to disable)                                                |
 | fade_blur_strength                | 100       | blur strength for the OSC alpha fade. caution: high values can take a lot of CPU time to render   |
 | fade_transparency_strength        | 0         | use with "fade_blur_strength=0" to create a transparency box                                      |
