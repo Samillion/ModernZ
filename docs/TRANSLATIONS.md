@@ -98,6 +98,13 @@ ModernZ currently includes translations for the following languages:
         "download_in_progress": "Download in progress",
         "downloading": "Downloading",
         "downloaded": "Already downloaded",
+        "decode_sw": "Switch to software decoding",
+        "decode_hw": "Switch to hardware decoding",
+        "video_codec": "Video codec",
+        "audio_codec": "Audio codec",
+        "audio_channels": "Audio channels",
+        "hdr_output_enable": "Enable HDR output",
+        "hdr_output_disable": "Disable HDR output",
         "menu": "Menu"
     },
 }
@@ -157,6 +164,13 @@ ModernZ currently includes translations for the following languages:
 | `download_in_progress`                         | Download in progress           | State label      |
 | `downloading`                                  | Downloading state              | State label      |
 | `downloaded`                                   | Downloaded state               | State label      |
+| `decode_sw`                                    | Switch to software decoding    | Tooltip label    |
+| `decode_hw`                                    | Switch to hardware decoding    | Tooltip label    |
+| `video_codec`                                  | Video codec                    | Tooltip label    |
+| `audio_codec`                                  | Audio codec                    | Tooltip label    |
+| `audio_channels`                               | Audio channels                 | Tooltip label    |
+| `hdr_output_enable`                            | Enable HDR output              | Tooltip label    |
+| `hdr_output_disable`                           | Disable HDR output             | Tooltip label    |
 | `menu`                                         | Menu                           | Button label     |
 
 ---

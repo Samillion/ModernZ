@@ -33,6 +33,26 @@ Below is a list that explains the OSC buttons function depending on how you inte
 | Left mouse click  | Display remaining time instead of current time |
 | Right mouse click | Display time in milliseconds                   |
 
+### Decode Badge
+
+| Action            | Function                                                          |
+| ----------------- | ----------------------------------------------------------------- |
+| Left mouse click  | Toggle hardware/software decoding                                 |
+| Hover             | Show the current decoding mode and active hardware API (if any)   |
+
+### HDR Badge
+
+| Action            | Function                       |
+| ----------------- | ------------------------------ |
+| Left mouse click  | Toggle HDR output on/off       |
+| Hover             | Show the HDR output action     |
+
+### Codec and Channel Badges
+
+| Action | Function                            |
+| ------ | ----------------------------------- |
+| Hover  | Show codec or audio channel details |
+
 ### Play/Pause
 
 | Action                 | Function                            |
