@@ -76,6 +76,9 @@ local user_opts = {
     tooltip_font_size = 14,                -- tooltips font size
     speed_font_size = 16,                  -- speed button font size
 
+    media_badges = true,                   -- show media badges (decode mode, HDR, codecs, audio channels)
+    media_badges_font_size = 12,           -- font size of media badges
+
     -- Title bar settings
     show_window_title = false,             -- show window title in borderless/fullscreen mode
     window_title_font_size = 26,           -- window title font size
@@ -156,6 +159,8 @@ local user_opts = {
     nibble_color = "#FF8232",              -- color of chapter nibbles on the seekbar
     nibble_current_color = "#FFFFFF",      -- color of the current chapter nibble on the seekbar
     ab_loop_color = "#2596be",             -- color of the A/B loop range on the seekbar
+    media_badges_color = "#AAAAAA",        -- color of media badge text
+    media_badges_bg_color = "#272727",     -- color of the media badge background
 
     osc_fade_strength = 100,               -- strength of the OSC background fade (0 to disable)
     fade_blur_strength = 100,              -- blur strength for the OSC alpha fade. caution: high values can take a lot of CPU time to render
@@ -425,6 +430,13 @@ local language = {
         download_in_progress = "Download in progress",
         downloading = "Downloading",
         downloaded = "Already downloaded",
+        decode_sw = "Switch to software decoding",
+        decode_hw = "Switch to hardware decoding",
+        video_codec = "Video codec",
+        audio_codec = "Audio codec",
+        audio_channels = "Audio channels",
+        hdr_output_enable = "Enable HDR output",
+        hdr_output_disable = "Disable HDR output",
         menu = "Menu",
     },
 }
@@ -560,6 +572,9 @@ local function set_osc_styles()
         cache = "{\\bord1\\1c&H" .. osc_color_convert(user_opts.cache_info_color) .. "&\\3c&H0&\\fs" .. user_opts.cache_info_font_size .. "\\fn" .. user_opts.font .. "}",
         tooltip = "{\\bord1\\1c&HFFFFFF&\\3c&H0&\\fs" .. user_opts.tooltip_font_size .. "\\fn" .. user_opts.font .. "}",
         tooltip_box = "{\\1c&H" .. osc_color_convert(user_opts.osc_color) .. "&}",
+        media_badges = "{\\bord0\\1c&H" .. osc_color_convert(user_opts.media_badges_color) .. "&\\fs" .. user_opts.media_badges_font_size .. "\\fn" .. user_opts.font .. "}",
+        media_badges_active = "{\\bord0\\1c&H" .. osc_color_convert(user_opts.hover_effect_color) .. "&\\fs" .. user_opts.media_badges_font_size .. "\\fn" .. user_opts.font .. "}",
+        media_badges_bg = "{\\1c&H" .. osc_color_convert(user_opts.media_badges_bg_color) .. "&}",
         speed = "{\\bord1\\1c&H" .. osc_color_convert(user_opts.side_buttons_color) .. "&\\3c&H0&\\fs" .. user_opts.speed_font_size .. "\\fn" .. user_opts.font .. "}",
         volumebar_bg = "{\\1c&H999999&}",
         volumebar_fg = "{\\blur1\\bord1\\1c&H" .. osc_color_convert(user_opts.side_buttons_color) .. "&}",
@@ -652,6 +667,16 @@ local state = {
     title_max_w = nil,
     windowtitle_max_w = nil,
     chapter_title_max_w = nil,
+    current_video_track = nil,
+    current_audio_track = nil,
+    video_params = nil,
+    audio_params = nil,
+    hwdec = nil,
+    hwdec_current = nil,
+    hwdec_pref = nil,
+    target_colorspace_hint = nil,
+    hdr_pref = nil,
+    tch_available = false,
 }
 
 local logo_lines = {
@@ -818,6 +843,188 @@ local function get_time_codes_width()
     local prefix = state.tc_left_rem and (user_opts.unicodeminus and UNICODE_MINUS or "-") or ""
     local w = estimate_text_width(prefix .. time_fmt(rt_sec) .. " / " .. time_fmt(dur), osc_styles.time)
     return w ~= 0 and w or 120 + (state.tc_ms and 40 or 0)
+end
+
+-- media badge helpers
+local media_badge_names = {
+    badge_decode = true,
+    badge_hdr = true,
+    badge_vcodec = true,
+    badge_acodec = true,
+    badge_channels = true,
+}
+
+local function is_media_badge_name(name)
+    return media_badge_names[name] == true
+end
+
+local video_codec_names = {
+    h264 = "AVC",
+    hevc = "HEVC",
+    av1 = "AV1",
+    vp8 = "VP8",
+    vp9 = "VP9",
+    mpeg1video = "MPEG1",
+    mpeg2video = "MPEG2",
+    mpeg4 = "MPEG4",
+    vc1 = "VC1",
+    wmv3 = "WMV3",
+    prores = "ProRes",
+    ffv1 = "FFV1",
+    theora = "Theora",
+    mjpeg = "MJPEG",
+}
+
+local audio_codec_names = {
+    aac = "AAC",
+    ac3 = "AC3",
+    eac3 = "EAC3",
+    dts = "DTS",
+    ["dts-hd"] = "DTS",
+    truehd = "TrueHD",
+    flac = "FLAC",
+    opus = "Opus",
+    mp3 = "MP3",
+    ["mp3float"] = "MP3",
+    mp2 = "MP2",
+    vorbis = "Vorbis",
+    alac = "ALAC",
+    wavpack = "WavPack",
+    ape = "APE",
+    wma = "WMA",
+    wmapro = "WMA",
+}
+
+local channel_layout_names = {
+    mono = "1.0",
+    stereo = "2.0",
+    quad = "4.0",
+    hexagonal = "6.0",
+    octagonal = "7.1",
+}
+
+local channel_count_names = {
+    [1] = "1.0",
+    [2] = "2.0",
+    [3] = "2.1",
+    [4] = "4.0",
+    [5] = "5.0",
+    [6] = "5.1",
+    [7] = "6.1",
+    [8] = "7.1",
+}
+
+local hwdec_api_names = {
+    vaapi = "VAAPI",
+    vulkan = "Vulkan",
+    d3d11va = "D3D11VA",
+    dxva2 = "DXVA2",
+    nvdec = "NVDEC",
+    cuda = "CUDA",
+    videotoolbox = "VideoToolbox",
+    mediacodec = "MediaCodec",
+    vdpau = "VDPAU",
+    drm = "DRM",
+}
+
+local function format_video_codec(codec)
+    if type(codec) ~= "string" or codec == "" then return nil end
+    return video_codec_names[codec:lower()] or codec:upper()
+end
+
+local function format_audio_codec(codec)
+    if type(codec) ~= "string" or codec == "" then return nil end
+    local lower = codec:lower()
+    if audio_codec_names[lower] then return audio_codec_names[lower] end
+    if lower:match("^aac") then return "AAC" end
+    if lower:match("^pcm") then return "PCM" end
+    if lower:match("^mp3") then return "MP3" end
+    if lower:match("^mp2") then return "MP2" end
+    if lower:match("^mp1") then return "MP1" end
+    if lower:match("^dts") then return "DTS" end
+    return codec:upper()
+end
+
+local function format_audio_channels(params)
+    if type(params) ~= "table" then return nil end
+    local raw = params.channels
+    if type(raw) == "string" and raw ~= "" then
+        local base = raw:lower():gsub("%s*%b()", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if channel_layout_names[base] then return channel_layout_names[base] end
+        if base:match("^%d+%.%d+$") or base:match("^%d+$") then return base end
+    end
+    local count = tonumber(params["channel-count"])
+    if count then
+        return channel_count_names[count] or (tostring(count) .. "ch")
+    end
+    return nil
+end
+
+local function format_hwdec_api(api)
+    if type(api) ~= "string" or api == "" or api == "no" then return nil end
+    local lower = api:lower()
+    if hwdec_api_names[lower] then return hwdec_api_names[lower] end
+    local base, copy = lower:match("^(.-)%-copy$")
+    if base and hwdec_api_names[base] then
+        return hwdec_api_names[base] .. " (copy)"
+    end
+    return api:upper()
+end
+
+local function is_hwdec_active()
+    return state.hwdec_current ~= nil and state.hwdec_current ~= "" and state.hwdec_current ~= "no"
+end
+
+local function video_media_badges_visible()
+    if state.is_image then return false end
+    local vt = state.current_video_track
+    if type(vt) ~= "table" then return false end
+    if vt.image == true or vt.albumart == true then return false end
+    return true
+end
+
+local function is_hdr_source()
+    local vp = state.video_params
+    if type(vp) == "table" and (vp.gamma == "pq" or vp.gamma == "hlg") then
+        return true
+    end
+    local vt = state.current_video_track
+    if type(vt) == "table" then
+        local dv = vt["dolby-vision-profile"]
+        if dv ~= nil and dv ~= 0 and dv ~= "" then return true end
+    end
+    return false
+end
+
+local function get_media_badge_items()
+    local items = {}
+    if not user_opts.media_badges then return items end
+    if video_media_badges_visible() then
+        local vt = state.current_video_track
+        items[#items + 1] = {
+            name = "badge_decode",
+            text = is_hwdec_active() and "H/W" or "S/W",
+        }
+        if state.tch_available and is_hdr_source() then
+            items[#items + 1] = { name = "badge_hdr", text = "HDR" }
+        end
+        local vcodec = type(vt) == "table" and format_video_codec(vt.codec) or nil
+        if vcodec then
+            items[#items + 1] = { name = "badge_vcodec", text = vcodec }
+        end
+    end
+    local at = state.current_audio_track
+    if type(at) == "table" then
+        local acodec = format_audio_codec(at.codec)
+        if acodec then
+            items[#items + 1] = { name = "badge_acodec", text = acodec }
+        end
+        local channels = format_audio_channels(state.audio_params)
+        if channels then
+            items[#items + 1] = { name = "badge_channels", text = channels }
+        end
+    end
+    return items
 end
 
 -- returns hitbox spanning coordinates (top left, bottom right corner)
@@ -1578,7 +1785,7 @@ local function render_elements(master_ass, osc_vis, wc_vis)
                 -- mouse down styling
                 if element.styledown then
                     local down_style = osc_styles.element_down
-                    if element.name == "title" or element.name == "chapter_title" or element.name == "time_codes" or element.name == "speed" or element.name == "cache_info" then
+                    if element.name == "title" or element.name == "chapter_title" or element.name == "time_codes" or element.name == "speed" or element.name == "cache_info" or is_media_badge_name(element.name) then
                         down_style = down_style:gsub("\\fscx%d+\\fscy%d+", "")
                     end
                     style_ass:append(down_style)
@@ -1782,7 +1989,7 @@ local function render_elements(master_ass, osc_vis, wc_vis)
             local hoverstyle = button_lo.hoverstyle
             if hovered and (hover_effects.size or hover_effects.color) then
                 -- remove font scale tags for these elements, it looks out of place
-                if element.name == "title" or element.name == "time_codes" or element.name == "chapter_title" or element.name == "cache_info" or element.name == "speed" then
+                if element.name == "title" or element.name == "time_codes" or element.name == "chapter_title" or element.name == "cache_info" or element.name == "speed" or is_media_badge_name(element.name) then
                     hoverstyle = hoverstyle:gsub("\\fscx%d+\\fscy%d+", "")
                 end
                 elem_ass:append(hoverstyle .. buttontext)
@@ -1820,7 +2027,12 @@ local function render_elements(master_ass, osc_vis, wc_vis)
                     local tx = hb and (hb.x1 + hb.x2) / 2 or (element.hitbox.x1 + element.hitbox.x2) / 2
                     local seekbar_ref = (state.seekbar_element and state.seekbar_element.hitbox) and state.seekbar_element or element
                     local image_mode_offset = (seekbar_ref == element) and 10 or 0
-                    local ty = seekbar_ref.hitbox.y1 - user_opts.tooltip_height_offset - image_mode_offset
+                    local ty
+                    if is_media_badge_name(element.name) then
+                        ty = element.hitbox.y1 - user_opts.tooltip_height_offset
+                    else
+                        ty = seekbar_ref.hitbox.y1 - user_opts.tooltip_height_offset - image_mode_offset
+                    end
 
                     local osd_w = mp.get_property_number("osd-width")
                     local r_w = get_virt_scale_factor()
@@ -2023,6 +2235,111 @@ local function add_layout(name)
     else
         msg.error("Can't add_layout to element '"..name.."', doesn't exist.")
     end
+end
+
+local function get_left_row_edge()
+    local right_edge = 25
+    local names = {"play_pause", "playlist_prev", "playlist_next", "jump_backward", "jump_forward", "vol_ctrl", "volumebar"}
+    for _, name in ipairs(names) do
+        local e = elements[name]
+        if e and e.visible and e.layout then
+            local g = e.layout.geometry
+            local r = g.an == 5 and (g.x + g.w / 2) or (g.x + g.w)
+            if r > right_edge then right_edge = r end
+        end
+    end
+    return right_edge + 8
+end
+
+local function resize_text_element(name, style, max_w)
+    local e = elements[name]
+    if not e or not e.layout then return end
+    local geo = e.layout.geometry
+    local w = math.min(geo.w, math.max(0, max_w))
+    if w >= geo.w then return end
+    state[name == "title" and "title_max_w" or "chapter_title_max_w"] = w
+    local lo = add_layout(name)
+    lo.geometry = {x = geo.x, y = geo.y, an = geo.an, w = w, h = geo.h}
+    lo.layer = 48
+    lo.alpha[3] = 0
+    lo.style = string.format("%s{\\clip(%f,%f,%f,%f)}", style, 0, 0, geo.x + w, geo.y + geo.h)
+end
+
+local function place_media_badges(candidates)
+    local items = get_media_badge_items()
+    if #items == 0 then
+        return { visible = false, width = 0, placement = nil }
+    end
+
+    local style = osc_styles.media_badges
+    local hpad = 6
+    local gap = 5
+    local chip_h = user_opts.media_badges_font_size + 8
+    local total_w = -gap
+    for _, item in ipairs(items) do
+        item.w = math.ceil(estimate_text_width(item.text, style)) + hpad * 2
+        total_w = total_w + item.w + gap
+    end
+
+    local chosen, left_x
+    for _, c in ipairs(candidates) do
+        if c then
+            local x = c.align == "right" and (c.x - total_w) or c.x
+            if x >= c.min_x and x + total_w <= c.max_x then
+                chosen, left_x = c, x
+                break
+            end
+        end
+    end
+
+    if not chosen then
+        return { visible = false, width = 0, placement = nil }
+    end
+
+    local hdr_active = state.target_colorspace_hint ~= "no"
+    local x = left_x
+    for _, item in ipairs(items) do
+        local name = item.name
+        local e = elements[name]
+        local cx = x + item.w / 2
+
+        e.visible = true
+        local lo = add_layout(name)
+        lo.geometry = {x = cx, y = chosen.y, an = 5, w = item.w, h = chip_h}
+        lo.layer = 50
+        lo.alpha[3] = 0
+        lo.style = osc_styles.media_badges
+        e.off = false
+        if name == "badge_hdr" then
+            if hdr_active then
+                lo.style = osc_styles.media_badges_active
+            else
+                e.off = true
+            end
+        end
+
+        local bg_name = name .. "_bg"
+        local bg = elements[bg_name]
+        bg.visible = true
+        local blo = add_layout(bg_name)
+        blo.geometry = {x = cx, y = chosen.y, an = 5, w = item.w, h = chip_h}
+        blo.layer = 47
+        blo.style = osc_styles.media_badges_bg
+        blo.box.radius = 4
+        if name == "badge_hdr" and not hdr_active then
+            blo.alpha[1] = 100
+        end
+
+        x = x + item.w + gap
+    end
+
+    return {
+        visible = true,
+        width = total_w,
+        placement = chosen.name,
+        left_x = left_x,
+        right_x = left_x + total_w,
+    }
 end
 
 -- Window Controls
@@ -2340,6 +2657,75 @@ layouts["default"] = function ()
     lo.alpha[3] = 0
     lo.style = osc_styles.time
 
+    -- media badges
+    local time_codes_visible = (state.duration or 0) > 0
+    local center_left = refX - 22.5
+    if user_opts.jump_buttons then
+        center_left = math.min(center_left, refX - 60 - 15)
+    end
+    if user_opts.chapter_skip_buttons and chapter_skip_buttons and osc_param.playresx >= 400 - outeroffset then
+        center_left = math.min(center_left, refX - 60 - offset - 15)
+    end
+    if user_opts.track_nextprev_buttons and osc_param.playresx >= 500 - outeroffset then
+        if state.playlist_count > 1 or contains(user_opts.buttons_always_active, "playlist_prev") then
+            center_left = math.min(center_left, refX - (60 + (chapter_skip_buttons and 60 or 0)) - offset - 15)
+        end
+    end
+
+    local badge_bottom = {
+        name = "bottom",
+        align = "left",
+        x = (not narrow_win and time_codes_visible) and (time_codes_x + time_codes_width + 8) or time_codes_x,
+        min_x = time_codes_x,
+        max_x = center_left - 8,
+        y = refY - (user_opts.osc_height / 2),
+    }
+    local badge_top, top_reserve
+    if narrow_win then
+        badge_top = {
+            name = "top",
+            align = "right",
+            x = time_codes_visible and (osc_geo.w - 25 - time_codes_width - 8) or (osc_geo.w - 25),
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - time_codes_y - (user_opts.time_font_size / 2),
+        }
+        if user_opts.show_chapter_title and chapter_index and not user_opts.chapter_above_title then
+            top_reserve = "chapter_title"
+        elseif not no_title then
+            top_reserve = "title"
+        end
+    elseif not no_title then
+        badge_top = {
+            name = "top",
+            align = "right",
+            x = osc_geo.w - 25,
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - title_y - (title_h / 2),
+        }
+        top_reserve = "title"
+    elseif user_opts.show_chapter_title and chapter_index then
+        badge_top = {
+            name = "top",
+            align = "right",
+            x = osc_geo.w - 25,
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - chapter_title_y - (chapter_h / 2),
+        }
+        top_reserve = "chapter_title"
+    end
+
+    local badge_candidates = narrow_win and {badge_top, badge_bottom} or {badge_bottom, badge_top}
+    local badge_plan = place_media_badges(badge_candidates)
+    if badge_plan.visible and badge_plan.placement == "top" and top_reserve then
+        local e = elements[top_reserve]
+        if e and e.layout and e.visible then
+            resize_text_element(top_reserve, osc_styles[top_reserve], badge_plan.left_x - 8 - e.layout.geometry.x)
+        end
+    end
+
     -- center buttons
     if user_opts.track_nextprev_buttons then
         elements["playlist_prev"].visible = (state.playlist_count > 1 or contains(user_opts.buttons_always_active, "playlist_prev")) and (osc_param.playresx >= 500 - outeroffset)
@@ -2628,12 +3014,52 @@ layouts["compact"] = function ()
 
     -- time codes
     local time_codes_width = get_time_codes_width()
-    elements["time_codes"].visible = (state.duration or 0) > 0
+    local time_codes_visible = (state.duration or 0) > 0
+    elements["time_codes"].visible = time_codes_visible
     lo = add_layout("time_codes")
     lo.geometry = {x = end_x + 20, y = refY - (user_opts.osc_height / 2), an = 6, w = time_codes_width, h = 20}
     lo.layer = 48
     lo.alpha[3] = 0
     lo.style = osc_styles.time
+
+    -- media badges
+    local badge_bottom = {
+        name = "bottom",
+        align = "right",
+        x = time_codes_visible and (end_x + 20 - time_codes_width - 8) or (end_x + 20),
+        min_x = get_left_row_edge(),
+        max_x = osc_geo.w - 25,
+        y = refY - (user_opts.osc_height / 2),
+    }
+    local badge_top, top_reserve
+    if not no_title then
+        badge_top = {
+            name = "top",
+            align = "right",
+            x = osc_geo.w - 25,
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - title_y - (title_h / 2),
+        }
+        top_reserve = "title"
+    elseif user_opts.show_chapter_title and chapter_index then
+        badge_top = {
+            name = "top",
+            align = "right",
+            x = osc_geo.w - 25,
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - chapter_title_y - (chapter_h / 2),
+        }
+        top_reserve = "chapter_title"
+    end
+    local badge_plan = place_media_badges({badge_bottom, badge_top})
+    if badge_plan.visible and badge_plan.placement == "top" and top_reserve then
+        local e = elements[top_reserve]
+        if e and e.layout and e.visible then
+            resize_text_element(top_reserve, osc_styles[top_reserve], badge_plan.left_x - 8 - e.layout.geometry.x)
+        end
+    end
 end
 
 layouts["mini"] = function ()
@@ -2803,12 +3229,25 @@ layouts["mini"] = function ()
 
     -- time codes
     local time_codes_width = get_time_codes_width()
-    elements["time_codes"].visible = (state.duration or 0) > 0
+    local time_codes_visible = (state.duration or 0) > 0
+    elements["time_codes"].visible = time_codes_visible
     lo = add_layout("time_codes")
     lo.geometry = {x = end_x, y = refY - first_row_y, an = 6, w = time_codes_width, h = 20}
     lo.layer = 48
     lo.alpha[3] = 0
     lo.style = osc_styles.time
+
+    -- media badges
+    place_media_badges({
+        {
+            name = "bottom",
+            align = "right",
+            x = time_codes_visible and (end_x - time_codes_width - 8) or end_x,
+            min_x = get_left_row_edge(),
+            max_x = osc_geo.w - 25,
+            y = refY - first_row_y,
+        },
+    })
 end
 
 layouts["seekbar"] = function ()
@@ -2878,12 +3317,25 @@ layouts["seekbar"] = function ()
 
     -- time codes
     local time_codes_width = get_time_codes_width()
-    elements["time_codes"].visible = (state.duration or 0) > 0
+    local time_codes_visible = (state.duration or 0) > 0
+    elements["time_codes"].visible = time_codes_visible
     lo = add_layout("time_codes")
     lo.geometry = {x = osc_geo.w - 25, y = refY - first_row_y - second_row_y, an = 3, w = time_codes_width, h = user_opts.time_font_size}
     lo.layer = 48
     lo.alpha[3] = 0
     lo.style = osc_styles.time
+
+    -- media badges
+    place_media_badges({
+        {
+            name = "bottom",
+            align = "right",
+            x = time_codes_visible and (osc_geo.w - 25 - time_codes_width - 8) or (osc_geo.w - 25),
+            min_x = 25,
+            max_x = osc_geo.w - 25,
+            y = refY - first_row_y - second_row_y - (user_opts.time_font_size / 2),
+        },
+    })
 end
 
 layouts["modern-image"] = function ()
@@ -3621,6 +4073,104 @@ local function osc_init()
         request_init()
     end
 
+    -- media badges
+    local function new_media_badge(name)
+        local badge = new_element(name, "button")
+        badge.hover_pad = 0
+        badge.hover_radius = 4
+        new_element(name .. "_bg", "box")
+        return badge
+    end
+
+    -- decode badge
+    ne = new_media_badge("badge_decode")
+    ne.content = function() return is_hwdec_active() and "H/W" or "S/W" end
+    ne.tooltipF = function()
+        if is_hwdec_active() then
+            local api = format_hwdec_api(state.hwdec_current)
+            return locale.decode_sw .. (api and (" [" .. api .. "]") or "")
+        end
+        return locale.decode_hw
+    end
+    ne.eventresponder["mbtn_left_up"] = function()
+        if is_hwdec_active() then
+            if state.hwdec and state.hwdec ~= "no" and state.hwdec ~= "" then
+                state.hwdec_pref = state.hwdec
+            end
+            mp.set_property("hwdec", "no")
+        else
+            mp.set_property("hwdec", state.hwdec_pref or "auto")
+        end
+        request_tick()
+    end
+
+    -- HDR badge
+    ne = new_media_badge("badge_hdr")
+    ne.content = "HDR"
+    ne.tooltipF = function()
+        return state.target_colorspace_hint == "no" and locale.hdr_output_enable or locale.hdr_output_disable
+    end
+    ne.eventresponder["mbtn_left_up"] = function()
+        if not state.tch_available then return end
+        if state.target_colorspace_hint == "no" then
+            mp.set_property("target-colorspace-hint", state.hdr_pref or "auto")
+        else
+            if state.target_colorspace_hint and state.target_colorspace_hint ~= "no" and state.target_colorspace_hint ~= "" then
+                state.hdr_pref = state.target_colorspace_hint
+            end
+            mp.set_property("target-colorspace-hint", "no")
+        end
+        request_tick()
+    end
+
+    -- video codec badge
+    ne = new_media_badge("badge_vcodec")
+    ne.content = function()
+        local vt = state.current_video_track
+        return type(vt) == "table" and format_video_codec(vt.codec) or ""
+    end
+    ne.tooltipF = function()
+        local vt = state.current_video_track
+        if type(vt) ~= "table" then return nil end
+        local display = format_video_codec(vt.codec)
+        if not display then return nil end
+        local desc = vt["codec-desc"]
+        if desc == nil or desc == "" then desc = display end
+        return locale.video_codec .. ": " .. desc
+    end
+
+    -- audio codec badge
+    ne = new_media_badge("badge_acodec")
+    ne.content = function()
+        local at = state.current_audio_track
+        return type(at) == "table" and format_audio_codec(at.codec) or ""
+    end
+    ne.tooltipF = function()
+        local at = state.current_audio_track
+        if type(at) ~= "table" then return nil end
+        local display = format_audio_codec(at.codec)
+        if not display then return nil end
+        local desc = at["codec-desc"]
+        if desc == nil or desc == "" then desc = display end
+        return locale.audio_codec .. ": " .. desc
+    end
+
+    -- audio channels badge
+    ne = new_media_badge("badge_channels")
+    ne.content = function()
+        return format_audio_channels(state.audio_params) or ""
+    end
+    ne.tooltipF = function()
+        local display = format_audio_channels(state.audio_params)
+        if not display then return nil end
+        local tip = locale.audio_channels .. ": " .. display
+        local raw = type(state.audio_params) == "table" and state.audio_params.channels or nil
+        if type(raw) == "string" and raw ~= "" and raw ~= display then
+            tip = tip .. " (" .. raw .. ")"
+        end
+        return tip
+    end
+
     -- load layout
     if state.is_image then
         layouts["modern-image"]()
@@ -4239,6 +4789,98 @@ mp.observe_property("sub-pos", "native", function(_, value)
     end
 end)
 
+-- media badge state
+local function same_fields(a, b, fields)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    for _, key in ipairs(fields) do
+        if a[key] ~= b[key] then return false end
+    end
+    return true
+end
+
+local function update_current_video_track(_, value)
+    if type(value) ~= "table" then value = nil end
+    local fields = {"codec", "codec-desc", "codec-profile", "image", "albumart", "dolby-vision-profile"}
+    local changed = not same_fields(state.current_video_track, value, fields)
+    state.current_video_track = value
+    if changed then request_init() end
+end
+
+local function update_current_audio_track(_, value)
+    if type(value) ~= "table" then value = nil end
+    local fields = {"codec", "codec-desc", "codec-profile"}
+    local changed = not same_fields(state.current_audio_track, value, fields)
+    state.current_audio_track = value
+    if changed then request_init() end
+end
+
+local function update_video_params(_, value)
+    if type(value) ~= "table" then value = nil end
+    local changed = not same_fields(state.video_params, value, {"gamma"})
+    state.video_params = value
+    if changed then request_init() end
+end
+
+local function update_audio_params(_, value)
+    if type(value) ~= "table" then value = nil end
+    local changed = not same_fields(state.audio_params, value, {"channels", "channel-count"})
+    state.audio_params = value
+    if changed then request_init() end
+end
+
+local function update_hwdec(_, value)
+    state.hwdec = value
+    if type(value) == "string" and value ~= "" and value ~= "no" then
+        state.hwdec_pref = value
+    end
+    request_tick()
+end
+
+local function update_hwdec_current(_, value)
+    if state.hwdec_current == value then return end
+    state.hwdec_current = value
+    request_init()
+end
+
+local function update_target_colorspace_hint(_, value)
+    if value ~= nil and type(value) ~= "string" then value = tostring(value) end
+    if value and value ~= "" and value ~= "no" then
+        state.hdr_pref = value
+    end
+    if state.target_colorspace_hint == value then return end
+    state.target_colorspace_hint = value
+    request_init()
+end
+
+state.current_video_track = mp.get_property_native("current-tracks/video")
+state.current_audio_track = mp.get_property_native("current-tracks/audio")
+state.video_params = mp.get_property_native("video-params")
+state.audio_params = mp.get_property_native("audio-params")
+state.hwdec = mp.get_property("hwdec")
+if type(state.hwdec) == "string" and state.hwdec ~= "" and state.hwdec ~= "no" then
+    state.hwdec_pref = state.hwdec
+end
+state.hwdec_current = mp.get_property("hwdec-current")
+local tch_initial = mp.get_property("target-colorspace-hint")
+if tch_initial ~= nil then
+    state.tch_available = true
+    state.target_colorspace_hint = tch_initial
+    if tch_initial ~= "" and tch_initial ~= "no" then
+        state.hdr_pref = tch_initial
+    end
+end
+
+mp.observe_property("current-tracks/video", "native", update_current_video_track)
+mp.observe_property("current-tracks/audio", "native", update_current_audio_track)
+mp.observe_property("video-params", "native", update_video_params)
+mp.observe_property("audio-params", "native", update_audio_params)
+mp.observe_property("hwdec", "string", update_hwdec)
+mp.observe_property("hwdec-current", "string", update_hwdec_current)
+if state.tch_available then
+    mp.observe_property("target-colorspace-hint", "string", update_target_colorspace_hint)
+end
+
 -- mouse show/hide bindings
 mp.set_key_bindings({
     {"mouse_move",              function() process_event("mouse_move", nil) end},
@@ -4473,6 +5115,7 @@ local function validate_user_opts()
         user_opts.seekbar_cache_color, user_opts.hover_effect_color, user_opts.windowcontrols_close_hover, user_opts.windowcontrols_max_hover,
         user_opts.windowcontrols_min_hover, user_opts.cache_info_color, user_opts.thumbnail_box_outline, user_opts.nibble_color,
         user_opts.nibble_current_color, user_opts.seek_handle_color, user_opts.ab_loop_color,
+        user_opts.media_badges_color, user_opts.media_badges_bg_color,
     }
 
     for _, color in pairs(colors) do
